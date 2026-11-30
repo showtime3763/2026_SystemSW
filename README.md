@@ -348,9 +348,7 @@ static int64_t expr_parse_bitwise_or(ExprCtx *c) {
 
 다음의 유튜브 링크로 예제 1번과 2번의 어셈블 과정과 실행 과정을 확인할 수 있다.
 
-예제 1번: https://youtu.be/fLIC450c4NI
-
-예제 2번: https://youtu.be/Evc1xUO-ZEQ
+https://youtu.be/2Az6n8tDrfY
 
 ### 4.1 예제별 빌드 및 시뮬레이터 동작 검증 요약
 
