@@ -403,3 +403,4 @@ static int64_t expr_parse_bitwise_or(ExprCtx *c) {
 | **`asm_example3.s`** | DE10-Lite VGA 공 튀기기 예제 어셈블리 소스로, 160×120 RGB565 픽셀 버퍼(`0xFF203020`, `0x03F00000`) 더블 버퍼링과 수직 동기(`WAIT_VSYNC`)로 8×8 공을 이동시키고, 80×60 문자 버퍼(`0x09000000`) 및 `SW2-0`·`KEY0`·`KEY1` 입력을 처리한다[cite: 4]. |
 | **`asm_example4.s`** | DE10-Lite JTAG UART(`0xFF201000`) 명령 해석기 예제 어셈블리 소스로, 폴링 수신·에코·백스페이스(`\b`)를 지원하며 `HELP`, `LED`, `HEX`, `SW`, `TIMER` 명령을 해석해 LED, `HEX5-0`, 스위치 상태 및 타이머 인터럽트 기반 `LEDR9` 토글을 제어한다[cite: 5]. |
 | **`rv32im_as.c`** | C 표준 라이브러리 기반으로 구현된 Two-pass RV32IM 어셈블러 소스 코드로, 심볼 테이블 관리, 상·하위 20/12비트 즉시값 분할, 상수 수식 평가, 가상 명령어 확장, `prog.bin` 및 `prog.lst` 생성 기능을 담당한다. |
+| **`rv32im_as.exe`** | `rv32im_as.c`를 Visual Studio(MSVC) 또는 C 컴파일러로 빌드하여 생성한 Windows 실행 파일로, 명령줄(PowerShell / 명령 프롬프트)에서 `.s` 어셈블리 소스를 입력받아 `prog.bin`과 `prog.lst`를 출력한다. |
