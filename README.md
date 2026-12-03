@@ -363,6 +363,81 @@ https://youtu.be/2Az6n8tDrfY
 
 `prog.lst`에 기록된 `0x00010000`부터의 명령어 주소, 32비트 리틀엔디안 기계어 워드, 가상 명령어 확장 결과(`la` $\rightarrow$ `auipc` + `addi`, `li` $\rightarrow$ `lui` + `addi`), 그리고 하단 심볼 테이블의 `.text`(`T`), `.data`(`D`), `.bss`(`B`), `.equ` 상수(`A`) 및 전역 심볼(`G`) 표시가 CPUlator의 Memory 및 Disassembly 뷰와 1:1로 일치함을 확인하였다.
 
+### 4.3 자동화 검증 스크립트(`run_verify.ps1`) 기반 통합 및 오류 주입 검증
+
+실행 바이너리(`rv32im_as.exe`)의 정상 어셈블 산출물과 오류 처리 규격을 일관되게 재현하여 검증하기 위해 PowerShell 기반 자동화 테스트 스크립트 `run_verify.ps1`을 구성하였다. 본 검증은 **양성 테스트(Positive Testing: 정상 입력에 대한 산출물 생성 및 메모리 정렬 규격 확인)**와 **음성 테스트(Negative Testing: 잘못된 입력에 대한 오류 검출, 비(非)0 종료 코드 반환 및 바이너리 미생성 확인)**를 결합한 형태로 설계하였다.
+
+#### 검증 케이스 및 이론적 근거
+
+1. **정상 예제 4종 빌드 및 산출물 무결성 케이스 (`asm_example1.s` ~ `asm_example4.s`)**
+   * **검증 대상:** 스톱워치(인터벌 타이머·KEY 인터럽트·`HEX5-0`), 반응 속도 측정기(`mtime` 경과 시간·`KEY0` 폴링·`HEX3-0`·JTAG UART), 공 튀기기(VGA 픽셀 버퍼 더블 버퍼링·수직 동기·문자 버퍼·`SW`/`KEY`), 명령 해석기(JTAG UART 입출력·`LEDR`/`HEX`/`SW`/`TIMER` 제어) 등 4개 어셈블리 소스의 어셈블 결과이다.
+   * **이론적 근거:** 어셈블리 레이아웃 명세에 따라 출력 바이너리(`prog.bin`)는 `.text` 구간과 16바이트 경계 정렬 후 이어지는 `.data` 구간만 포함하며 `.bss` 구간은 파일에 기록하지 않는다. 따라서 유효한 `.text`/`.data` 이미지를 가진 바이너리 크기는 양수이면서 16바이트(`0x10`) 정렬 배수 조건을 만족해야 하며, 대응하는 리스팅 파일(`prog.lst`)과 바이너리 파일이 모두 생성되어야 한다.
+
+2. **오류 주입 및 불완전 바이너리 미생성 케이스 (`err_cases.s`)**
+   * **검증 대상:** 12비트 부호 있는 즉시값 범위(`-2048 ~ 2047`)를 벗어난 `addi t0, t1, 2048`, 정의되지 않은 분기 라벨 `no_label`, 피연산자 개수가 부족한 `add t2, t3`, 유효하지 않은 레지스터 `x32`를 참조한 `lw t4, 0(x32)` 등 4가지 대표 오류 패턴이다.
+   * **이론적 근거:** Two-pass 어셈블러는 Pass 1 또는 Pass 2에서 구문·의미·범위 오류가 한 건이라도 발생하면 오류 메시지를 출력하고 비(非)0 종료 코드를 반환해야 하며, 불완전하거나 잘못된 기계어가 담긴 `.bin` 파일을 생성하지 않아야 한다. 또한 테스트 전 기존 대상 바이너리(`err_cases.bin`)가 잔존하는 상황을 배제하고 순수 "오류 시 미생성" 상태를 판정하기 위해 실행 직전 기존 파일을 정리하는 전처리 단계를 두었다.
+
+#### 검증에 사용한 핵심 코드 발췌
+
+`run_verify.ps1`에서는 UTF-8 콘솔 입출력을 설정한 뒤 `_verify_out` 작업 폴더에 예제 4종의 `.bin`/`.lst`를 생성하여 종료 코드(`$LASTEXITCODE`), 파일 존재 여부, 16바이트 정렬 크기를 검사하였고, 이어서 `err_cases.s`를 통해 오류 종료 코드와 `.bin` 미생성 여부를 검증하였다.
+
+~~~powershell
+$Examples = @("asm_example1.s", "asm_example2.s", "asm_example3.s", "asm_example4.s")
+foreach ($Src in $Examples) {
+    $SrcPath = Join-Path $WorkDir $Src
+    $BaseName = [System.IO.Path]::GetFileNameWithoutExtension($Src)
+    $BinOut = Join-Path $OutDir "$BaseName.bin"
+    $LstOut = Join-Path $OutDir "$BaseName.lst"
+
+    & $AssemblerExe $SrcPath $BinOut $LstOut
+    $Code = $LASTEXITCODE
+
+    Assert-True ($Code -eq 0) "$Src 정상 종료 (exit code = $Code)"
+    Assert-True (Test-Path $BinOut) "$Src -> $BaseName.bin 생성 확인"
+    Assert-True (Test-Path $LstOut) "$Src -> $BaseName.lst 생성 확인"
+
+    if (Test-Path $BinOut) {
+        $BinSize = (Get-Item $BinOut).Length
+        Assert-True (($BinSize -gt 0) -and (($BinSize % 16) -eq 0)) "$BaseName.bin 크기($BinSize bytes)가 16바이트 정렬 규격에 부합"
+    }
+}
+
+$ErrSrc = Join-Path $OutDir "err_cases.s"
+$ErrBin = Join-Path $OutDir "err_cases.bin"
+$ErrLst = Join-Path $OutDir "err_cases.lst"
+
+if (Test-Path $ErrBin) {
+    Remove-Item -Force $ErrBin
+}
+
+$ErrLines = @(
+    ".text",
+    "_start:",
+    "    addi t0, t1, 2048      # 12비트 즉시값 범위 초과",
+    "    beq  t0, t1, no_label  # 미정의 라벨",
+    "    add  t2, t3            # 피연산자 개수 오류",
+    "    lw   t4, 0(x32)        # 잘못된 레지스터"
+)
+Set-Content -Path $ErrSrc -Value $ErrLines -Encoding ASCII
+
+$PrevErrorAction = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+try {
+    & $AssemblerExe $ErrSrc $ErrBin $ErrLst 2>$null | Out-Null
+    $ErrCode = $LASTEXITCODE
+} finally {
+    $ErrorActionPreference = $PrevErrorAction
+}
+
+Assert-True ($ErrCode -ne 0) "오류 입력 시 0이 아닌 종료 코드 반환 (exit code = $ErrCode)"
+Assert-True (-not (Test-Path $ErrBin)) "오류 발생 시 err_cases.bin 미생성 또는 삭제 확인"
+~~~
+
+#### 검증 수행 및 결과 확인 방법
+
+1. **스크립트 실행:** Windows PowerShell에서 작업 폴더(`D:\assembler_task`)로 이동한 뒤 `powershell -ExecutionPolicy Bypass -File .\run_verify.ps1` 명령으로 스크립트를 실행하였다.
+2. **결과 확인:** `asm_example1.s` ~ `asm_example4.s`에 대한 정상 종료(exit code `0`), `.bin`/`.lst` 파일 생성, 16바이트 정렬 크기 조건이 모두 `[PASS]`로 출력되었으며, `err_cases.s` 실행 시 비(非)0 종료 코드 반환 및 `err_cases.bin` 미생성 조건 역시 `[PASS]`로 판정되어 최종 집계 `실패: 0`으로 검증을 완료하였다.
+
 ---
 
 ## 5. 빌드 및 실행 가이드
@@ -402,3 +477,4 @@ https://youtu.be/2Az6n8tDrfY
 | **`asm_example4.s`** | DE10-Lite JTAG UART(`0xFF201000`) 명령 해석기 예제 어셈블리 소스로, 폴링 수신·에코·백스페이스(`\b`)를 지원하며 `HELP`, `LED`, `HEX`, `SW`, `TIMER` 명령을 해석해 LED, `HEX5-0`, 스위치 상태 및 타이머 인터럽트 기반 `LEDR9` 토글을 제어한다[cite: 5]. |
 | **`rv32im_as.c`** | C 표준 라이브러리 기반으로 구현된 Two-pass RV32IM 어셈블러 소스 코드로, 심볼 테이블 관리, 상·하위 20/12비트 즉시값 분할, 상수 수식 평가, 가상 명령어 확장, `prog.bin` 및 `prog.lst` 생성 기능을 담당한다. |
 | **`rv32im_as.exe`** | `rv32im_as.c`를 Visual Studio(MSVC) 또는 C 컴파일러로 빌드하여 생성한 Windows 실행 파일로, 명령줄(PowerShell / 명령 프롬프트)에서 `.s` 어셈블리 소스를 입력받아 `prog.bin`과 `prog.lst`를 출력한다. |
+| **`run_verify.ps1`** | `asm_example1.s` ~ `asm_example4.s`의 정상 빌드, `.bin`/`.lst` 생성 및 16바이트 정렬 크기 검증과 `err_cases.s` 오류 주입 테스트(비(非)0 종료 코드 및 `.bin` 미생성 확인)를 자동화한 PowerShell 검증 스크립트이다. |
